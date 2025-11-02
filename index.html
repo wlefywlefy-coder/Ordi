@@ -1,0 +1,168 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+  <title>ORDI Smart Dashboard</title>
+  <link rel="manifest" href="manifest.json">
+  <meta name="theme-color" content="#0b1220">
+  <style>
+    html,body{margin:0;padding:0;background:#0b1220;color:#e8eefc;font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;}
+    .wrap{max-width:980px;margin:18px auto;padding:0 14px;}
+    h1{font-size:26px;margin:8px 0 12px;display:flex;align-items:center;gap:10px}
+    .btns{display:flex; gap:10px; margin:10px 0 18px; flex-wrap:wrap}
+    button{background:#1c2438;color:#cfe1ff;border:1px solid #2d3b5c;border-radius:12px;padding:10px 14px;font-size:15px}
+    button:active{transform:scale(0.98)}
+    .grid{display:grid;grid-template-columns:1fr;gap:14px}
+    @media (min-width:720px){.grid{grid-template-columns:1fr 1fr}}
+    .card{background:#121a2b;border:1px solid #26314e;border-radius:14px;padding:14px;min-height:88px}
+    .title{font-size:14px;color:#9fb3d7;margin-bottom:8px}
+    .value{font-size:22px}
+    .hint{font-size:12px;color:#7f93b6;margin-top:6px}
+    .score{display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+    .pill{padding:4px 10px;border-radius:999px;border:1px solid #2d3b5c;background:#0f1730}
+    .good{color:#17c964;border-color:#214a36;background:#0d2a1e}
+    .bad{color:#f31260;border-color:#512036;background:#2b0f1a}
+    .muted{color:#93a7cc}
+    .foot{opacity:.7;font-size:12px;margin-top:12px}
+    a{color:#9bc3ff}
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <h1>ORDI Smart Dashboard <small style="font-size:14px;color:#6f8ab9;margin-left:6px">Web App</small></h1>
+    <div class="btns">
+      <button id="refreshBtn">Refresh</button>
+      <button id="autoBtn" data-on="0">Auto: Off</button>
+      <span class="foot" id="updatedAt">—</span>
+    </div>
+
+    <div class="grid">
+      <div class="card"><div class="title">ORDI Price (Binance Spot)</div><div class="value" id="price">—</div></div>
+      <div class="card"><div class="title">RSI(14) • 30m (from Binance klines)</div><div class="value" id="rsi">—</div></div>
+      <div class="card"><div class="title">Funding Rate (Binance Perp)</div><div class="value" id="funding">—</div><div class="hint">Latest mark funding %</div></div>
+      <div class="card"><div class="title">Open Interest (Binance Perp)</div><div class="value" id="oi">—</div><div class="hint">Current OI (contracts)</div></div>
+      <div class="card"><div class="title">BTC Dominance (CoinGecko)</div><div class="value" id="btc_d">—</div></div>
+      <div class="card"><div class="title">USDT Dominance (CoinGecko)</div><div class="value" id="usdt_d">—</div></div>
+
+      <div class="card" style="grid-column:1/-1">
+        <div class="title">Scores</div>
+        <div class="score">
+          <span class="pill good" id="bullScore">Bull: —</span>
+          <span class="pill bad" id="bearScore">Bear: —</span>
+          <span class="pill muted" id="advice">A: —</span>
+        </div>
+        <div class="hint">Based on RSI, Funding, OI, BTC.D, USDT.D</div>
+      </div>
+    </div>
+
+    <div class="foot">APIs: Binance &amp; CoinGecko • Works best when hosted via HTTPS (e.g., GitHub Pages).</div>
+  </div>
+
+<script>
+async function jget(url){
+  const r = await fetch(url, {headers: {'Accept':'application/json'}});
+  if(!r.ok) throw new Error('HTTP '+r.status+' for '+url);
+  return r.json();
+}
+
+// RSI helper
+function rsi14(vals){
+  // vals: array of close prices oldest->newest
+  const period = 14;
+  if(vals.length < period+1) return null;
+  let gains=0, losses=0;
+  for(let i=1;i<=period;i++){
+    const ch = vals[i]-vals[i-1];
+    if(ch>=0) gains += ch; else losses -= ch;
+  }
+  gains/=period; losses/=period;
+  let rs = (losses===0)? 100 : gains/losses;
+  let rsi = 100 - (100/(1+rs));
+  for(let i=period+1;i<vals.length;i++){
+    const ch = vals[i]-vals[i-1];
+    const gain = ch>0? ch:0;
+    const loss = ch<0? -ch:0;
+    gains = (gains*(period-1)+gain)/period;
+    losses = (losses*(period-1)+loss)/period;
+    rs = (losses===0)? 100 : gains/losses;
+    rsi = 100 - (100/(1+rs));
+  }
+  return rsi;
+}
+
+async function loadAll(){
+  try{
+    // ORDI spot price
+    const ticker = await jget('https://api.binance.com/api/v3/ticker/price?symbol=ORDIUSDT');
+    document.getElementById('price').textContent = Number(ticker.price).toFixed(4)+' USDT';
+
+    // RSI from klines 30m
+    const kl = await jget('https://api.binance.com/api/v3/klines?symbol=ORDIUSDT&interval=30m&limit=100');
+    const closes = kl.map(row=>Number(row[4]));
+    const rsi = rsi14(closes);
+    document.getElementById('rsi').textContent = rsi? rsi.toFixed(2): '—';
+
+    // Funding Rate last value
+    const fr = await jget('https://fapi.binance.com/fapi/v1/fundingRate?symbol=ORDIUSDT&limit=1');
+    if(fr && fr.length){
+      const v = Number(fr[0].fundingRate)*100; // convert to %
+      document.getElementById('funding').textContent = v.toFixed(4)+'%';
+    } else document.getElementById('funding').textContent = '—';
+
+    // Open Interest current
+    const oi = await jget('https://fapi.binance.com/fapi/v1/openInterest?symbol=ORDIUSDT');
+    if(oi && oi.openInterest){
+      document.getElementById('oi').textContent = Number(oi.openInterest).toLocaleString();
+    } else document.getElementById('oi').textContent = '—';
+
+    // CoinGecko global for dominance
+    const g = await jget('https://api.coingecko.com/api/v3/global');
+    const btc_d = g.data && g.data.market_cap_percentage && g.data.market_cap_percentage.btc;
+    const usdt_d = g.data && g.data.market_cap_percentage && g.data.market_cap_percentage.usdt;
+    document.getElementById('btc_d').textContent = (btc_d? btc_d.toFixed(2)+'%':'—');
+    document.getElementById('usdt_d').textContent = (usdt_d? usdt_d.toFixed(2)+'%':'—');
+
+    // Simple scoring
+    let bull=0,bear=0;
+    if(rsi && rsi<45) bear++; else if(rsi && rsi>55) bull++;
+    const fval = fr && fr.length? Number(fr[0].fundingRate): null;
+    if(fval!==null){ if(fval<0) bull++; else if(fval>0.0005) bear++; }
+    const oiNum = oi && oi.openInterest? Number(oi.openInterest): null;
+    if(oiNum!==null){ /* neutral — could weight by change, but we use level heuristic */
+      // weak signal, ignore change due to lack of delta; treat >= prev as neutral here.
+    }
+    if(btc_d!==undefined){ if(btc_d>60) bear++; else if(btc_d<57) bull++; }
+    if(usdt_d!==undefined){ if(usdt_d>6) bear++; else if(usdt_d<5) bull++; }
+
+    document.getElementById('bullScore').textContent = 'Bull: '+bull;
+    document.getElementById('bearScore').textContent = 'Bear: '+bear;
+    let adv='Neutral/Wait';
+    if(bull-bear>=2) adv='Consider Buy (DCA)';
+    else if(bear-bull>=2) adv='Avoid / Trim';
+    document.getElementById('advice').textContent = 'A: '+adv;
+
+    document.getElementById('updatedAt').textContent = 'Updated: '+new Date().toLocaleString();
+  }catch(e){
+    console.error(e);
+    document.getElementById('updatedAt').textContent = 'Error: '+e.message;
+  }
+}
+
+document.getElementById('refreshBtn').addEventListener('click', loadAll);
+let auto=null;
+document.getElementById('autoBtn').addEventListener('click', ()=>{
+  const b = document.getElementById('autoBtn');
+  if(auto){ clearInterval(auto); auto=null; b.dataset.on='0'; b.textContent='Auto: Off'; }
+  else { loadAll(); auto=setInterval(loadAll, 60*1000); b.dataset.on='1'; b.textContent='Auto: On (60s)'; }
+});
+
+// PWA install
+if('serviceWorker' in navigator){
+  window.addEventListener('load', ()=>{navigator.serviceWorker.register('service-worker.js');});
+}
+
+loadAll();
+</script>
+</body>
+</html>
